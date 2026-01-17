@@ -1,0 +1,664 @@
+import React, { useState, useEffect } from 'react';
+
+// GiftFAI - BOHBOO Token Gifting Platform
+// Features:
+// - Phantom wallet integration connected to Solana TESTNET
+// - React local storage for persisting wallet connection
+// - Create and share gift links
+// - Claim gifts using gift codes
+// - Track sent and received gifts
+
+export default function GiftFAI() {
+  const [walletConnected, setWalletConnected] = useState(false);
+  const [walletAddress, setWalletAddress] = useState('');
+  const [network, setNetwork] = useState('');
+  const [activeTab, setActiveTab] = useState('create');
+  const [activeHistoryTab, setActiveHistoryTab] = useState('sent');
+  
+  const [giftAmount, setGiftAmount] = useState('');
+  const [giftMessage, setGiftMessage] = useState('');
+  const [giftResult, setGiftResult] = useState(null);
+  
+  const [claimCode, setClaimCode] = useState('');
+  const [claimResult, setClaimResult] = useState(null);
+  
+  const [sentGifts, setSentGifts] = useState([]);
+  const [receivedGifts, setReceivedGifts] = useState([]);
+
+  // Initialize on mount - check for existing wallet connection
+  useEffect(() => {
+    checkIfWalletIsConnected();
+    loadHistory();
+    
+    // Listen for wallet changes
+    if (window.solana) {
+      window.solana.on('connect', () => {
+        console.log('Wallet connected');
+      });
+      
+      window.solana.on('disconnect', () => {
+        console.log('Wallet disconnected');
+        handleDisconnect();
+      });
+      
+      window.solana.on('accountChanged', (publicKey) => {
+        if (publicKey) {
+          const address = publicKey.toString();
+          setWalletAddress(address);
+          updateLocalStorage(address);
+        } else {
+          handleDisconnect();
+        }
+      });
+    }
+    
+    // Check for claim parameter in URL
+    const urlParams = new URLSearchParams(window.location.search);
+    const claimId = urlParams.get('claim');
+    if (claimId && walletConnected) {
+      setActiveTab('claim');
+      setClaimCode(claimId);
+      setTimeout(() => checkGift(claimId), 500);
+    }
+  }, []);
+
+  // Check if wallet is already connected
+  const checkIfWalletIsConnected = async () => {
+    try {
+      const { solana } = window;
+      
+      if (solana && solana.isPhantom) {
+        console.log('Phantom wallet found!');
+        
+        // Check if already connected
+        const response = await solana.connect({ onlyIfTrusted: true });
+        const address = response.publicKey.toString();
+        
+        setWalletAddress(address);
+        setWalletConnected(true);
+        
+        // Detect network
+        detectNetwork();
+        
+        // Store in localStorage
+        updateLocalStorage(address);
+        
+        console.log('Connected with Public Key:', address);
+      } else {
+        console.log('Phantom wallet not found');
+        // Check localStorage for demo mode
+        const saved = localStorage.getItem('giftfai_wallet_data');
+        if (saved) {
+          const data = JSON.parse(saved);
+          if (data.isDemoMode) {
+            setWalletAddress(data.address);
+            setWalletConnected(true);
+            setNetwork('Demo Mode');
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Error checking wallet connection:', error);
+    }
+  };
+
+  // Detect which Solana network we're connected to
+  const detectNetwork = async () => {
+    try {
+      if (window.solana && window.solana.isConnected) {
+        // Try to detect network via RPC endpoint
+        const connection = window.solana._provider?.connection;
+        if (connection) {
+          const endpoint = connection._rpcEndpoint || '';
+          if (endpoint.includes('testnet')) {
+            setNetwork('Testnet');
+          } else if (endpoint.includes('devnet')) {
+            setNetwork('Devnet');
+          } else if (endpoint.includes('mainnet')) {
+            setNetwork('Mainnet-Beta');
+          } else {
+            setNetwork('Testnet (Default)');
+          }
+        } else {
+          setNetwork('Testnet (Default)');
+        }
+      }
+    } catch (error) {
+      console.log('Could not detect network, defaulting to Testnet');
+      setNetwork('Testnet');
+    }
+  };
+
+  // Update localStorage with wallet data
+  const updateLocalStorage = (address) => {
+    const walletData = {
+      address: address,
+      connectedAt: new Date().toISOString(),
+      network: network || 'Testnet',
+      isDemoMode: address.startsWith('DEMO')
+    };
+    localStorage.setItem('giftfai_wallet_data', JSON.stringify(walletData));
+  };
+
+  // Connect wallet function
+  const connectWallet = async () => {
+    // Check if Phantom is installed
+    if (window.solana && window.solana.isPhantom) {
+      try {
+        // Request connection to Phantom
+        const response = await window.solana.connect();
+        const address = response.publicKey.toString();
+        
+        setWalletAddress(address);
+        setWalletConnected(true);
+        
+        // Detect network
+        detectNetwork();
+        
+        // Store in localStorage
+        updateLocalStorage(address);
+        
+        console.log('Connected to Phantom wallet');
+        console.log('Public Key:', address);
+        console.log('Network: Solana Testnet');
+
+        // Check for claim parameter after connecting
+        const urlParams = new URLSearchParams(window.location.search);
+        const claimId = urlParams.get('claim');
+        if (claimId) {
+          setActiveTab('claim');
+          setClaimCode(claimId);
+          setTimeout(() => checkGift(claimId), 500);
+        }
+      } catch (err) {
+        console.error('Failed to connect to Phantom:', err);
+        alert('Failed to connect to Phantom wallet. Please try again.');
+      }
+    } else {
+      // Fallback to demo mode if Phantom is not installed
+      const installPhantom = window.confirm(
+        'Phantom wallet not detected!\n\nWould you like to:\n- Click OK to install Phantom\n- Click Cancel to use demo mode'
+      );
+      
+      if (installPhantom) {
+        window.open('https://phantom.app/', '_blank');
+      } else {
+        // Demo mode
+        const address = 'DEMO...' + Math.random().toString(36).substr(2, 8).toUpperCase();
+        setWalletAddress(address);
+        setWalletConnected(true);
+        setNetwork('Demo Mode');
+        
+        updateLocalStorage(address);
+
+        // Check for claim parameter after connecting
+        const urlParams = new URLSearchParams(window.location.search);
+        const claimId = urlParams.get('claim');
+        if (claimId) {
+          setActiveTab('claim');
+          setClaimCode(claimId);
+          setTimeout(() => checkGift(claimId), 500);
+        }
+      }
+    }
+  };
+
+  // Handle disconnect
+  const handleDisconnect = () => {
+    setWalletConnected(false);
+    setWalletAddress('');
+    setNetwork('');
+    localStorage.removeItem('giftfai_wallet_data');
+  };
+
+  // Disconnect wallet
+  const disconnectWallet = async () => {
+    try {
+      if (window.solana && window.solana.isPhantom && !walletAddress.startsWith('DEMO')) {
+        await window.solana.disconnect();
+      }
+      handleDisconnect();
+    } catch (error) {
+      console.error('Error disconnecting:', error);
+      handleDisconnect();
+    }
+  };
+
+  const createGift = () => {
+    if (!giftAmount || parseFloat(giftAmount) <= 0) {
+      alert('Please enter a valid amount');
+      return;
+    }
+
+    const giftId = Math.random().toString(36).substr(2, 12);
+    const claimUrl = window.location.origin + window.location.pathname + '?claim=' + giftId;
+
+    const gift = {
+      amount: giftAmount,
+      message: giftMessage,
+      giftId,
+      claimLink: claimUrl,
+      createdAt: new Date().toISOString(),
+      createdBy: walletAddress,
+      status: 'active',
+      network: network
+    };
+
+    const gifts = JSON.parse(localStorage.getItem('giftfai_demo_created') || '[]');
+    gifts.push(gift);
+    localStorage.setItem('giftfai_demo_created', JSON.stringify(gifts));
+
+    setGiftResult({
+      type: 'success',
+      amount: giftAmount,
+      claimUrl
+    });
+
+    setGiftAmount('');
+    setGiftMessage('');
+    loadHistory();
+  };
+
+  const checkGift = (code = null) => {
+    const codeToCheck = code || claimCode.trim();
+    if (!codeToCheck) {
+      alert('Please enter a gift code');
+      return;
+    }
+
+    const giftId = codeToCheck.includes('claim=') ? codeToCheck.split('claim=')[1] : codeToCheck;
+    const gifts = JSON.parse(localStorage.getItem('giftfai_demo_created') || '[]');
+    const gift = gifts.find(g => g.giftId === giftId);
+
+    if (gift && gift.status === 'active') {
+      setClaimResult({
+        type: 'available',
+        gift: gift,
+        giftId: giftId
+      });
+    } else if (gift && gift.status === 'claimed') {
+      setClaimResult({
+        type: 'claimed'
+      });
+    } else {
+      setClaimResult({
+        type: 'notfound'
+      });
+    }
+  };
+
+  const claimGift = (giftId) => {
+    const gifts = JSON.parse(localStorage.getItem('giftfai_demo_created') || '[]');
+    const giftIndex = gifts.findIndex(g => g.giftId === giftId);
+
+    if (giftIndex !== -1 && gifts[giftIndex].status === 'active') {
+      const gift = gifts[giftIndex];
+      
+      gifts[giftIndex].status = 'claimed';
+      gifts[giftIndex].claimedAt = new Date().toISOString();
+      gifts[giftIndex].claimedBy = walletAddress;
+      localStorage.setItem('giftfai_demo_created', JSON.stringify(gifts));
+
+      const received = JSON.parse(localStorage.getItem('giftfai_demo_received') || '[]');
+      received.push({
+        amount: gift.amount,
+        message: gift.message,
+        claimedAt: new Date().toISOString(),
+        claimedBy: walletAddress,
+        network: gift.network
+      });
+      localStorage.setItem('giftfai_demo_received', JSON.stringify(received));
+
+      setClaimResult({
+        type: 'success',
+        amount: gift.amount
+      });
+
+      setClaimCode('');
+      loadHistory();
+    }
+  };
+
+  const loadHistory = () => {
+    const sent = JSON.parse(localStorage.getItem('giftfai_demo_created') || '[]');
+    const received = JSON.parse(localStorage.getItem('giftfai_demo_received') || '[]');
+    setSentGifts(sent);
+    setReceivedGifts(received);
+  };
+
+  const copyText = (text) => {
+    navigator.clipboard.writeText(text).then(() => {
+      alert('✅ Copied to clipboard!');
+    }).catch(() => {
+      alert('Copied!');
+    });
+  };
+
+  const truncateAddress = (address) => {
+    if (address.length <= 12) return address;
+    return `${address.slice(0, 4)}...${address.slice(-4)}`;
+  };
+
+  return (
+    <div className="bg-gradient-to-br from-purple-600 to-purple-900 min-h-screen p-4">
+      <div className="max-w-4xl mx-auto">
+        {/* Header */}
+        <div className="bg-white/95 rounded-2xl shadow-2xl p-8 mb-6 text-center">
+          <h1 className="text-5xl font-bold mb-2 bg-gradient-to-r from-purple-600 to-purple-900 bg-clip-text text-transparent">
+            🎁 GiftFAI
+          </h1>
+          <p className="text-gray-600 text-lg">Send BOHBOO tokens as gifts via simple links</p>
+          {network && (
+            <p className="text-sm text-purple-600 font-semibold mt-2">
+              Connected to: {network}
+            </p>
+          )}
+        </div>
+
+        {/* Main Content */}
+        <div className="bg-white/95 rounded-2xl shadow-2xl p-8">
+          {/* Wallet Status */}
+          {!walletConnected ? (
+            <div className="p-4 rounded-xl mb-6 text-center border-2 bg-red-50 border-red-500">
+              <p className="font-semibold text-red-700 mb-2">❌ Wallet Not Connected</p>
+              <button 
+                onClick={connectWallet}
+                className="px-6 py-3 bg-gradient-to-r from-purple-600 to-purple-900 text-white rounded-xl font-semibold hover:scale-105 transform transition"
+              >
+                Connect Wallet
+              </button>
+              <p className="text-sm text-gray-500 mt-2">
+                {window.solana && window.solana.isPhantom 
+                  ? '👻 Phantom detected - Click to connect to Solana Testnet' 
+                  : '⚠️ Phantom not detected - Demo mode available'}
+              </p>
+            </div>
+          ) : (
+            <div className="p-4 rounded-xl mb-6 text-center border-2 bg-green-50 border-green-500">
+              <p className="font-semibold text-green-700">
+                ✅ Connected {walletAddress.startsWith('DEMO') ? '(Demo Mode)' : '(Phantom Wallet)'}
+              </p>
+              <p className="text-gray-600 font-mono text-sm my-2">
+                {truncateAddress(walletAddress)}
+              </p>
+              {network && (
+                <p className="text-xs text-purple-600 mb-2">
+                  Network: {network}
+                </p>
+              )}
+              <button 
+                onClick={disconnectWallet}
+                className="mt-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600"
+              >
+                Disconnect
+              </button>
+            </div>
+          )}
+
+          {/* Tabs */}
+          {walletConnected && (
+            <>
+              <div className="flex gap-2 mb-6 border-b-2 border-gray-200 pb-2">
+                <button 
+                  onClick={() => setActiveTab('create')}
+                  className={`flex-1 py-3 px-4 rounded-t-lg font-semibold ${
+                    activeTab === 'create' 
+                      ? 'bg-gradient-to-r from-purple-600 to-purple-900 text-white' 
+                      : 'bg-white text-gray-600 hover:bg-gray-100'
+                  }`}
+                >
+                  Create Gift
+                </button>
+                <button 
+                  onClick={() => setActiveTab('claim')}
+                  className={`flex-1 py-3 px-4 rounded-t-lg font-semibold ${
+                    activeTab === 'claim' 
+                      ? 'bg-gradient-to-r from-purple-600 to-purple-900 text-white' 
+                      : 'bg-white text-gray-600 hover:bg-gray-100'
+                  }`}
+                >
+                  Claim Gift
+                </button>
+                <button 
+                  onClick={() => setActiveTab('history')}
+                  className={`flex-1 py-3 px-4 rounded-t-lg font-semibold ${
+                    activeTab === 'history' 
+                      ? 'bg-gradient-to-r from-purple-600 to-purple-900 text-white' 
+                      : 'bg-white text-gray-600 hover:bg-gray-100'
+                  }`}
+                >
+                  History
+                </button>
+              </div>
+
+              {/* Create Gift Tab */}
+              {activeTab === 'create' && (
+                <div>
+                  <h2 className="text-2xl font-bold mb-4">🎁 Create a Gift</h2>
+                  
+                  <div className="mb-4">
+                    <label className="block font-semibold mb-2">Amount (BOHBOO)</label>
+                    <input 
+                      type="number" 
+                      value={giftAmount}
+                      onChange={(e) => setGiftAmount(e.target.value)}
+                      step="0.001" 
+                      placeholder="100"
+                      className="w-full p-3 border-2 border-gray-300 rounded-lg focus:border-purple-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="mb-4">
+                    <label className="block font-semibold mb-2">Gift Message (Optional)</label>
+                    <textarea 
+                      value={giftMessage}
+                      onChange={(e) => setGiftMessage(e.target.value)}
+                      rows="3" 
+                      placeholder="Happy Birthday! 🎉"
+                      className="w-full p-3 border-2 border-gray-300 rounded-lg focus:border-purple-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <button 
+                    onClick={createGift}
+                    className="w-full py-4 bg-gradient-to-r from-purple-600 to-purple-900 text-white rounded-xl font-semibold hover:scale-105 transform transition"
+                  >
+                    Create Gift Link
+                  </button>
+
+                  {giftResult && giftResult.type === 'success' && (
+                    <div className="mt-4 bg-green-50 border-2 border-green-500 rounded-xl p-4">
+                      <h3 className="text-green-700 font-bold text-lg mb-2">✅ Gift Created!</h3>
+                      <p className="text-gray-600 mb-2">Share this link:</p>
+                      <input 
+                        type="text" 
+                        value={giftResult.claimUrl} 
+                        readOnly 
+                        onClick={(e) => e.target.select()}
+                        className="w-full p-2 border-2 border-green-500 rounded-lg font-mono text-sm mb-2"
+                      />
+                      <button 
+                        onClick={() => copyText(giftResult.claimUrl)}
+                        className="w-full py-2 bg-green-500 text-white rounded-lg hover:bg-green-600"
+                      >
+                        📋 Copy Link
+                      </button>
+                      <p className="text-sm text-gray-600 mt-2">💡 Anyone with this link can claim {giftResult.amount} BOHBOO</p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Claim Gift Tab */}
+              {activeTab === 'claim' && (
+                <div>
+                  <h2 className="text-2xl font-bold mb-4">🎁 Claim Gift</h2>
+                  
+                  <div className="mb-4">
+                    <label className="block font-semibold mb-2">Paste Gift Code</label>
+                    <input 
+                      type="text" 
+                      value={claimCode}
+                      onChange={(e) => setClaimCode(e.target.value)}
+                      placeholder="Paste gift code here"
+                      className="w-full p-3 border-2 border-gray-300 rounded-lg focus:border-purple-500 focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  <button 
+                    onClick={() => checkGift()}
+                    className="w-full py-4 bg-gradient-to-r from-purple-600 to-purple-900 text-white rounded-xl font-semibold hover:scale-105 transform transition"
+                  >
+                    Check Gift
+                  </button>
+
+                  {claimResult && claimResult.type === 'available' && (
+                    <div className="mt-4 bg-green-50 border-2 border-green-500 rounded-xl p-6 text-center">
+                      <h3 className="text-green-700 font-bold text-xl mb-2">🎉 Gift Available!</h3>
+                      <p className="text-5xl font-bold text-purple-600 my-4">{claimResult.gift.amount} BOHBOO</p>
+                      {claimResult.gift.message && (
+                        <p className="text-gray-600 italic mb-4">"{claimResult.gift.message}"</p>
+                      )}
+                      {claimResult.gift.network && (
+                        <p className="text-xs text-gray-500 mb-2">Network: {claimResult.gift.network}</p>
+                      )}
+                      <button 
+                        onClick={() => claimGift(claimResult.giftId)}
+                        className="w-full py-4 bg-gradient-to-r from-purple-600 to-purple-900 text-white rounded-xl font-semibold hover:scale-105 transform transition"
+                      >
+                        Claim Gift
+                      </button>
+                    </div>
+                  )}
+
+                  {claimResult && claimResult.type === 'claimed' && (
+                    <div className="mt-4 bg-yellow-50 border-2 border-yellow-500 rounded-xl p-6 text-center">
+                      <h3 className="text-yellow-700 font-bold text-xl">⚠️ Already Claimed</h3>
+                      <p className="text-gray-600 mt-2">This gift has already been claimed</p>
+                    </div>
+                  )}
+
+                  {claimResult && claimResult.type === 'notfound' && (
+                    <div className="mt-4 bg-red-50 border-2 border-red-500 rounded-xl p-6 text-center">
+                      <h3 className="text-red-700 font-bold text-xl">❌ Gift Not Found</h3>
+                      <p className="text-gray-600 mt-2">This gift doesn't exist or is invalid</p>
+                    </div>
+                  )}
+
+                  {claimResult && claimResult.type === 'success' && (
+                    <div className="mt-4 bg-green-50 border-2 border-green-500 rounded-xl p-6 text-center">
+                      <h3 className="text-green-700 font-bold text-xl mb-2">✅ Gift Claimed!</h3>
+                      <p className="text-lg">You received <span className="font-bold text-purple-600">{claimResult.amount} BOHBOO</span></p>
+                      <p className="text-sm text-gray-600 mt-2">Check the History tab to see your received gifts</p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* History Tab */}
+              {activeTab === 'history' && (
+                <div>
+                  <h2 className="text-2xl font-bold mb-4">📜 Gift History</h2>
+                  
+                  <div className="flex gap-2 mb-4">
+                    <button 
+                      onClick={() => setActiveHistoryTab('sent')}
+                      className={`flex-1 py-2 px-4 rounded-lg font-semibold ${
+                        activeHistoryTab === 'sent' 
+                          ? 'bg-purple-600 text-white' 
+                          : 'bg-gray-200 text-gray-700'
+                      }`}
+                    >
+                      Sent ({sentGifts.length})
+                    </button>
+                    <button 
+                      onClick={() => setActiveHistoryTab('received')}
+                      className={`flex-1 py-2 px-4 rounded-lg font-semibold ${
+                        activeHistoryTab === 'received' 
+                          ? 'bg-purple-600 text-white' 
+                          : 'bg-gray-200 text-gray-700'
+                      }`}
+                    >
+                      Received ({receivedGifts.length})
+                    </button>
+                  </div>
+
+                  {activeHistoryTab === 'sent' && (
+                    <div>
+                      {sentGifts.length === 0 ? (
+                        <p className="text-center text-gray-400 py-12">No gifts sent yet</p>
+                      ) : (
+                        sentGifts.map((g, idx) => (
+                          <div key={idx} className={`border-2 ${g.status === 'claimed' ? 'border-gray-300 bg-gray-50' : 'border-purple-200'} rounded-xl p-4 mb-3`}>
+                            <div className="flex justify-between items-center mb-2">
+                              <span className="text-2xl font-bold text-purple-600">{g.amount} BOHBOO</span>
+                              <span className={`px-3 py-1 ${g.status === 'claimed' ? 'bg-gray-200 text-gray-700' : 'bg-yellow-100 text-yellow-800'} rounded-full text-sm font-semibold`}>
+                                {g.status}
+                              </span>
+                            </div>
+                            {g.message && <p className="text-gray-600 italic mb-2">"{g.message}"</p>}
+                            <p className="text-gray-500 text-sm mb-2">Created: {new Date(g.createdAt).toLocaleString()}</p>
+                            {g.status === 'claimed' && <p className="text-gray-500 text-sm mb-2">Claimed: {new Date(g.claimedAt).toLocaleString()}</p>}
+                            {g.network && <p className="text-xs text-purple-600 mb-2">Network: {g.network}</p>}
+                            {g.status === 'active' ? (
+                              <button 
+                                onClick={() => copyText(g.claimLink)}
+                                className="w-full py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700"
+                              >
+                                📋 Copy Link
+                              </button>
+                            ) : (
+                              <p className="text-center text-gray-500 py-2">Gift has been claimed</p>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {activeHistoryTab === 'received' && (
+                    <div>
+                      {receivedGifts.length === 0 ? (
+                        <p className="text-center text-gray-400 py-12">No gifts received yet</p>
+                      ) : (
+                        receivedGifts.map((g, idx) => (
+                          <div key={idx} className="border-2 border-green-200 bg-green-50 rounded-xl p-4 mb-3">
+                            <div className="flex justify-between items-center mb-2">
+                              <span className="text-2xl font-bold text-green-600">+{g.amount} BOHBOO</span>
+                              <span className="px-3 py-1 bg-green-200 text-green-800 rounded-full text-sm font-semibold">
+                                Claimed
+                              </span>
+                            </div>
+                            {g.message && <p className="text-gray-600 italic mb-2">"{g.message}"</p>}
+                            <p className="text-gray-500 text-sm">{new Date(g.claimedAt).toLocaleString()}</p>
+                            {g.network && <p className="text-xs text-purple-600 mt-1">Network: {g.network}</p>}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  <button 
+                    onClick={loadHistory}
+                    className="w-full mt-4 py-3 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 font-semibold"
+                  >
+                    🔄 Refresh
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="text-center mt-6 text-white">
+          <p className="mb-2">Built on BOHBOO • Hackathon Project</p>
+          <div className="space-x-4">
+            <a href="https://discord.gg/rWFGXGZrd" target="_blank" rel="noopener noreferrer" className="underline font-semibold">BOHBOO Discord</a>
+            <a href="https://x.com/BOHBOOhacks" target="_blank" rel="noopener noreferrer" className="underline font-semibold">BOHBOO X</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
